@@ -33,6 +33,11 @@ SECTIONS = [
     ("特殊载具", None),
 ]
 GROUP_NAME_OVERRIDE = {"locations": "商店", "vehicles": "交通与服务", "activities": "支线活动"}
+# 上游有两个分类共用「纪念品与泳装」这个名字（品牌目录 / 实际门店），菜单里需区分
+CATEGORY_NAME_OVERRIDE = {
+    "native_classified_souvenir_swimwear": "纪念品与泳装（品牌）",
+    "native_region_souvenir_swimwear": "纪念品与泳装（店铺）",
+}
 
 
 def load_i18n():
@@ -79,6 +84,8 @@ def localize_map(data):
     for label in data['labels']:
         label['t'] = terms.get(label['t'], label['t'])
     for c in data['cats']:
+        if c['key'] in CATEGORY_NAME_OVERRIDE:
+            c['name'] = CATEGORY_NAME_OVERRIDE[c['key']]
         if c['name'] in terms:
             c.setdefault('originalName', c['name'])
             c['name'] = terms[c['name']]
@@ -95,6 +102,36 @@ def localize_map(data):
                     indices[translated] = len(strings)
                     strings.append(translated)
                 m[i] = indices[translated]
+
+
+def merge_duplicate_categories(data):
+    """同一 key 会出现在多个数据集中（如世界实体与目录条目）。
+
+    菜单里只保留一行，点位合并；标记 ID 不变，已有收集进度仍有效。
+    """
+    merged, position, remap = [], {}, []
+    for c in data['cats']:
+        if c['key'] in position:
+            target = merged[position[c['key']]]
+            if target['group'] != c['group']:
+                raise SystemExit(f"分类 {c['key']} 同时属于 {target['group']} 与 {c['group']}")
+            target['markers'].extend(c['markers'])
+            target['collectible'] = bool(target['collectible'] or c['collectible'])
+            remap.append(position[c['key']])
+        else:
+            position[c['key']] = len(merged)
+            remap.append(len(merged))
+            merged.append(c)
+    data['cats'] = merged
+    for section in data['sections']:
+        for group in section['groups']:
+            seen, cats = set(), []
+            for i in group['cats']:
+                j = remap[i]
+                if j not in seen:
+                    seen.add(j)
+                    cats.append(j)
+            group['cats'] = cats
 
 
 def main():
@@ -179,6 +216,7 @@ def main():
               for r in regions for m in r["markers"]]
 
     out = {"version": 1, "updated": __import__("datetime").date.today().isoformat(), "strings": strings, "cats": cats, "sections": sections, "labels": labels}
+    merge_duplicate_categories(out)
     localize_cards(out)
     localize_map(out)
     OUT.parent.mkdir(parents=True, exist_ok=True)
