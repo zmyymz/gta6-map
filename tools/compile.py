@@ -26,12 +26,14 @@ def to_lnglat(x, y):
 
 # 菜单分区：(标题, [分组...])；native_vehicle_* 统一归入“特殊载具”
 SECTIONS = [
+    ("收集品", ["collectible_cards", "waink_locations", "exploration"]),
     ("地点", ["points_of_interest", "robberies", "vehicles", "locations", "style", "food_drink"]),
-    ("收集品", ["waink_locations", "exploration", "collectible_cards"]),
     ("活动", ["sports", "activities", "stunts", "racing", "illegal_operations"]),
     ("彩蛋", ["easter_eggs"]),
     ("特殊载具", None),
 ]
+# 需要置顶的分类（按分组 key），其余保持原顺序
+PINNED_FIRST_CATS = {"collectible_cards": ["native_cards_nine1nine"]}
 GROUP_NAME_OVERRIDE = {"locations": "商店", "vehicles": "交通与服务", "activities": "支线活动"}
 # 上游有两个分类共用「纪念品与泳装」这个名字（品牌目录 / 实际门店），菜单里需区分
 CATEGORY_NAME_OVERRIDE = {
@@ -134,6 +136,27 @@ def merge_duplicate_categories(data):
             group['cats'] = cats
 
 
+def apply_display_order(data):
+    """菜单展示顺序：收集品置顶，其中收藏卡置顶，收藏卡内九幺九卡置顶。"""
+    sections = data['sections']
+    first = next((s for s in sections if s['title'] == '收集品'), None)
+    if first:
+        sections.remove(first)
+        sections.insert(0, first)
+    for section in sections:
+        listed = next((gs for title, gs in SECTIONS if title == section['title'] and gs), None)
+        if listed:
+            position = {key: i for i, key in enumerate(listed)}
+            section['groups'].sort(key=lambda g: position.get(g['key'], len(listed)))
+        for group in section['groups']:
+            pinned = PINNED_FIRST_CATS.get(group['key'])
+            if not pinned:
+                continue
+            index = {data['cats'][i]['key']: i for i in group['cats']}
+            head = [index[k] for k in pinned if k in index]
+            group['cats'] = head + [i for i in group['cats'] if i not in head]
+
+
 def main():
     T = load_i18n()
     t = lambda k: T.get(k) or None  # noqa: E731
@@ -217,6 +240,7 @@ def main():
 
     out = {"version": 1, "updated": __import__("datetime").date.today().isoformat(), "strings": strings, "cats": cats, "sections": sections, "labels": labels}
     merge_duplicate_categories(out)
+    apply_display_order(out)
     localize_cards(out)
     localize_map(out)
     OUT.parent.mkdir(parents=True, exist_ok=True)
