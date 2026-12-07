@@ -1,11 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>GTA6 离线地图</title>
   <meta name="description" content="GTA VI 雷奥尼达州中文互动地图，支持离线使用。">
-  <meta name="theme-color" content="#211829">
+  <meta name="theme-color" content="#f8fafc">
+  <script>
+    // 在首次绘制前恢复主题；不读写收集进度。
+    try {
+      if (localStorage.getItem('gta6map.theme') === 'dark') {
+        document.documentElement.dataset.theme = 'dark';
+        document.querySelector('meta[name="theme-color"]').content = '#211829';
+      }
+    } catch (_) { /* 禁用存储时仍可在本次访问中切换 */ }
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,6 +37,7 @@
         <h1>GTA6 离线地图</h1>
         <p class="sub">雷奥尼达州 · 中文版</p>
       </div>
+      <button id="theme-toggle" type="button" aria-pressed="true">亮色主题</button>
       <button id="close-btn" class="icon-btn" type="button" aria-label="关闭菜单">✕</button>
     </header>
 

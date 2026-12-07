@@ -45,6 +45,58 @@ def load_i18n():
     return {**en, **zh}
 
 
+def localize_cards(data):
+    """只替换展示名称；保留原名作搜索别名、保留标记 ID 以兼容收集进度。"""
+    terms = json.loads(Path(__file__).with_name('card-names.zh.json').read_text(encoding='utf-8'))
+    strings = data['strings']
+    indices = {value: i for i, value in enumerate(strings)}
+    for section in data['sections']:
+        for group in section['groups']:
+            if group['key'] != 'collectible_cards':
+                continue
+            group['name'] = '收藏卡'
+            for ci in group['cats']:
+                c = data['cats'][ci]
+                c.setdefault('originalName', c['name'])
+                c['name'] = terms['categories'].get(c['key'], c['name'])
+                for m in c['markers']:
+                    title = terms['markers'].get(m[6])
+                    if not title:
+                        continue
+                    if len(m) == 7:
+                        m.append(m[2])  # m[7]：原始名称索引
+                    if title not in indices:
+                        indices[title] = len(strings)
+                        strings.append(title)
+                    m[2] = indices[title]
+
+
+def localize_map(data):
+    """Translate display fields only. Keep source keys, geometry and media paths intact."""
+    terms = json.loads(Path(__file__).with_name('map-terms.zh.json').read_text(encoding='utf-8'))
+    strings = data['strings']
+    indices = {value: i for i, value in enumerate(strings)}
+    for label in data['labels']:
+        label['t'] = terms.get(label['t'], label['t'])
+    for c in data['cats']:
+        if c['name'] in terms:
+            c.setdefault('originalName', c['name'])
+            c['name'] = terms[c['name']]
+        for m in c['markers']:
+            for i in (2, 3, 4):  # title, hint, description; -1 means absent
+                if m[i] < 0:
+                    continue
+                translated = terms.get(strings[m[i]])
+                if translated is None:
+                    continue
+                if i == 2 and len(m) == 7:
+                    m.append(m[2])  # keep the original title searchable
+                if translated not in indices:
+                    indices[translated] = len(strings)
+                    strings.append(translated)
+                m[i] = indices[translated]
+
+
 def main():
     T = load_i18n()
     t = lambda k: T.get(k) or None  # noqa: E731
@@ -127,6 +179,8 @@ def main():
               for r in regions for m in r["markers"]]
 
     out = {"version": 1, "updated": __import__("datetime").date.today().isoformat(), "strings": strings, "cats": cats, "sections": sections, "labels": labels}
+    localize_cards(out)
+    localize_map(out)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{len(cats)} 个分类，{total} 个标记，{len(strings)} 条文本，"

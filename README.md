@@ -34,6 +34,10 @@ tools/
   sw.template.js   Service Worker 模板
 ```
 
+## 本地简中词表
+
+`tools/map-terms.zh.json` 用于分类、载具、地区、点位标题及提示，`tools/card-names.zh.json` 用于收藏卡。简中名称参考 [GTA6MAP.IO](https://gta6map.io/zh-CN) 的地点和载具目录；没有对应条目的采用本地参考译名。品牌、车型代号、地图署名和解谜时要辨认的原文可能保留英文。点位 ID、坐标和图片路径不参与翻译。英文原名仍可搜索。
+
 ## 更新数据
 
 ```bash

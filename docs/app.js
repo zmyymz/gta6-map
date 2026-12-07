@@ -13,6 +13,18 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // 独立于地图初始化、进度备份和离线包。
+  const themeButton = $('theme-toggle');
+  const root = document.documentElement;
+  themeButton.setAttribute('aria-pressed', String(root.dataset.theme === 'light'));
+  themeButton.onclick = () => {
+    const light = root.dataset.theme !== 'light';
+    root.dataset.theme = light ? 'light' : 'dark';
+    themeButton.setAttribute('aria-pressed', String(light));
+    document.querySelector('meta[name="theme-color"]').content = light ? '#f8fafc' : '#211829';
+    try { localStorage.setItem('gta6map.theme', root.dataset.theme); } catch (_) {}
+  };
+
   // ---------- 本地状态 ----------
   const state = loadState();
   function loadState() {
@@ -89,6 +101,11 @@
       minZoom: 8, maxZoom: 17.5,
       maxBounds: [[-1.9, -0.5], [0.5, 1.9]],
       dragRotate: false, pitchWithRotate: false, touchPitch: false,
+      locale: {
+        'Map.Title': '互动地图', 'NavigationControl.ZoomIn': '放大',
+        'NavigationControl.ZoomOut': '缩小', 'Popup.Close': '关闭弹窗',
+        'AttributionControl.ToggleAttribution': '显示或隐藏地图署名',
+      },
       attributionControl: { compact: true },
     });
     map.touchZoomRotate.disableRotation();
@@ -356,7 +373,8 @@
   function buildSearchIndex() {
     searchIndex = features.map((f) => {
       const c = DATA.cats[f.properties.c], m = c.markers[f.properties.m];
-      return (str(m[2]) + ' ' + c.name + ' ' + str(m[3])).toLowerCase();
+      const aliases = ` ${c.originalName || ''} ${str(m[7])}` + (c.group === 'collectible_cards' ? ' 收藏卡 收集卡牌' : '');
+      return (str(m[2]) + ' ' + c.name + ' ' + str(m[3]) + aliases).toLowerCase();
     });
   }
   function runSearch(q) {
