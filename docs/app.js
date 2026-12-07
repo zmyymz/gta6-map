@@ -32,12 +32,14 @@
     try { return Object.assign(def, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch (e) { return def; }
   }
   let saveTimer = null;
-  function saveState() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { toast('无法保存进度（存储不可用）'); }
-    }, 150);
+  function persistState() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (_) { toast('无法保存：本机存储不可用'); }
   }
+  function saveState() {
+    clearTimeout(saveTimer); saveTimer = setTimeout(persistState, 150);
+  }
+  window.addEventListener('pagehide', persistState);
+  document.addEventListener('visibilitychange', () => { if(document.hidden) persistState(); });
 
   let toastTimer = null;
   function toast(msg, ms = 2600) {
@@ -47,23 +49,45 @@
 
   // ---------- 数据 ----------
   let DATA, S, features = [];
-  const catKeyIndex = new Map();
+  const fidByKey = new Map(), idsByCategory = [], sameCard = new Map();
+  let migration = {};
+  function migrate(collected) {
+    const out = Object.create(null);
+    for (const [key, value] of Object.entries(collected || {})) {
+      if (!value) continue;
+      const current = fidByKey.has(key) ? key : (migration[key] || key);
+      for (const id of sameCard.get(current) || [current]) out[id] = 1;
+    }
+    return out;
+  }
 
   async function loadData() {
     const res = await fetch('data/map.json');
     if (!res.ok) throw new Error('地图数据加载失败');
     DATA = await res.json();
     S = DATA.strings;
+    const mr = await fetch('data/key-migration.json');
+    if (!mr.ok) throw new Error('旧版进度对照表未加载');
+    migration = await mr.json();
     DATA.cats.forEach((c, ci) => {
-      catKeyIndex.set(c.key, ci);
+      idsByCategory[ci] = [];
+      const editions = new Map();
       c.markers.forEach((m, mi) => {
+        fidByKey.set(m[6], features.length);
+        idsByCategory[ci].push(features.length);
+        if (c.group === 'collectible_cards') {
+          const keys = editions.get(m[7]) || [];
+          keys.push(m[6]); editions.set(m[7], keys); sameCard.set(m[6], keys);
+        }
         features.push({
           type: 'Feature', id: features.length,
-          properties: { c: ci, m: mi, k: m[6], ic: c.icon, s: c.scale },
+          properties: { r: m[8]?.r ?? -1, c: ci, m: mi, k: m[6], ic: c.icon, s: c.scale },
           geometry: { type: 'Point', coordinates: [m[0], m[1]] },
         });
       });
     });
+    state.collected = migrate(state.collected);
+    saveState();
     // 首次使用：默认只显示收集品/活动/彩蛋，数量巨大的“地点”“特殊载具”先隐藏
     if (!state.initialized) {
       DATA.sections.forEach((sec) => {
@@ -208,8 +232,9 @@
     if (!map || !map.getLayer('markers')) return;
     const visible = DATA.cats.map((c, i) => (state.hidden[c.key] ? -1 : i)).filter((i) => i >= 0);
     const filter = ['all', ['in', ['get', 'c'], ['literal', visible]]];
+    if ($('district').value !== '') filter.push(['==', ['get','r'], Number($('district').value)]);
     if (state.hideCollected) filter.push(['!', ['in', ['get', 'k'], ['literal', Object.keys(state.collected)]]]);
-    map.setFilter('markers', filter);
+    map.setFilter('markers', filter); renderInView();
   }
 
   function applySize() {
@@ -239,6 +264,36 @@
     map.on('zoomend', updateLabels);
     updateLabels();
   }
+  const pinObjects = [];
+  const validPins = pins => Array.isArray(pins) && pins.length <= 200 && pins.every(p => p && typeof p.name === 'string' && p.name.length > 0 && p.name.length <= 80 && Number.isFinite(p.lng) && Number.isFinite(p.lat) && Math.abs(p.lng)<2 && Math.abs(p.lat)<2);
+  function renderPins() {
+    pinObjects.splice(0).forEach(p=>p.remove());
+    const box = $('personal-pins'); box.replaceChildren();
+    if (!validPins(state.pins)) state.pins = [];
+    state.pins.forEach((p,i) => {
+      pinObjects.push(new maplibregl.Marker({color:'#a32e61'}).setLngLat([p.lng,p.lat]).setPopup(new maplibregl.Popup().setText(p.name)).addTo(map));
+      const row = document.createElement('div'), go = document.createElement('button'), del = document.createElement('button');
+      go.textContent = p.name; go.onclick = () => { closeMenu(); map.easeTo({center:[p.lng,p.lat], zoom:15}); };
+      del.textContent = '删除'; del.setAttribute('aria-label',`删除标记：${p.name}`);
+      del.onclick = () => { if(confirm(`删除「${p.name}」？`)){state.pins.splice(i,1); renderPins(); saveState();} };
+      row.append(go,del); box.append(row);
+    });
+    if(!state.pins.length) box.textContent='暂无私人标记';
+  }
+  const inDistrict = f => $('district').value === '' || f.properties.r === Number($('district').value);
+  function districtStats() {
+    const box=$('district-stats');
+    if ($('district').value === '') { box.textContent=''; return; }
+    const inArea=features.filter(inDistrict), done=inArea.filter(f=>state.collected[f.properties.k]).length;
+    box.textContent=`社区边界估算 · 已标记 ${done}/${inArea.length} 处（不等同于游戏完成度）`;
+  }
+  function renderInView() {
+    if (!map || !$('in-view').open) return;
+    const bounds=map.getBounds(), box=$('in-view-list'); box.replaceChildren();
+    const visible=features.filter(f=>!state.hidden[DATA.cats[f.properties.c].key] && !(state.hideCollected && state.collected[f.properties.k]) && bounds.contains(f.geometry.coordinates) && inDistrict(f));
+    box.append(document.createTextNode(`当前筛选下共 ${visible.length} 处，最多列出 30 处`));
+    for(const f of visible.slice(0,30)) {const b=document.createElement('button'); b.type='button'; b.textContent=str(DATA.cats[f.properties.c].markers[f.properties.m][2]); b.onclick=()=>focusFeature(f.id); box.append(b);}
+  }
   function updateLabels() {
     const z = map.getZoom();
     labelMarkers.forEach(({ l, mk }) => {
@@ -249,7 +304,41 @@
   }
 
   // ---------- 弹窗 ----------
-  let popup = null;
+  let popup = null, activeId = null;
+  const dist2 = (a,b) => (a[0]-b[0])**2 + (a[1]-b[1])**2;
+  function nextIds(fid) {
+    const f = features[fid], here = f.geometry.coordinates;
+    return idsByCategory[f.properties.c].filter(id => id !== fid && inDistrict(features[id]) && !state.collected[features[id].properties.k] && !(sameCard.get(f.properties.k) || []).includes(features[id].properties.k)).sort((a,b) => dist2(here, features[a].geometry.coordinates) - dist2(here, features[b].geometry.coordinates));
+  }
+  function goToLink() {
+    const key = new URLSearchParams(location.hash.slice(1)).get('loc');
+    if (!key) return;
+    const id = fidByKey.get(key) ?? fidByKey.get(migration[key]);
+    if (id === undefined) return toast('此点位不在当前数据版本中');
+    focusFeature(id);
+  }
+  function drawRoute(fid) {
+    let pos = features[fid].geometry.coordinates;
+    let rest = nextIds(fid), coords = [pos], count = 0;
+    while (rest.length && count < 10) {
+      const id = rest.reduce((a,b) => dist2(pos, features[a].geometry.coordinates) <= dist2(pos, features[b].geometry.coordinates) ? a : b);
+      const f = features[id], siblings = sameCard.get(f.properties.k) || [f.properties.k];
+      pos = f.geometry.coordinates; coords.push(pos); count++;
+      rest = rest.filter(i => !siblings.includes(features[i].properties.k));
+    }
+    if (!count) return toast('本组没有其他待收集点位');
+    // A bounded 2-opt pass shortens crossed segments without moving the start.
+    const length = (a,b) => Math.sqrt(dist2(a,b));
+    for(let pass=0;pass<3;pass++) for(let i=1;i<coords.length-1;i++) for(let j=i+1;j<coords.length;j++) {
+      const [a,b,c,d]=[coords[i-1],coords[i],coords[j],coords[j+1]];
+      if(length(a,c)+(d?length(b,d):0)+1e-10<length(a,b)+(d?length(c,d):0)) coords.splice(i,j-i+1,...coords.slice(i,j+1).reverse());
+    }
+    const data = {type:'Feature', geometry:{type:'LineString',coordinates:coords},properties:{}};
+    if (map.getSource('trip')) map.getSource('trip').setData(data);
+    else { map.addSource('trip',{type:'geojson',data}); map.addLayer({id:'trip',type:'line',source:'trip',paint:{'line-color':'#ab3471','line-width':4,'line-dasharray':[2,2]}},'markers'); }
+    $('clear-trip').hidden = false;
+    toast(`已连起 ${count} 个待收集点，虚线为直线顺序，不是道路导航`);
+  }
   // 让标记落在屏幕偏下的位置，弹窗才有空间完整显示
   const popupOffset = () => [0, Math.round(window.innerHeight * 0.28)];
   function openPopup(fid, pan) {
@@ -258,29 +347,61 @@
     const cat = DATA.cats[ci], m = cat.markers[mi];
     const name = str(m[2]), hint = str(m[3]), desc = str(m[4]), shot = str(m[5]);
     const done = !!state.collected[k];
+    const extra = m[8] || {}, ids = idsByCategory[ci], next = nextIds(fid)[0];
+    const note = (state.notes || {})[k] || '';
+    const english = [hint,desc].filter(v=>v && !/[\u3400-\u9fff]/.test(v));
+    if (extra.e !== undefined) english.push(str(extra.e));
     const isCard = cat.group === 'collectible_cards';
+    const area = DATA.districts[extra.r];
     const html = `<div class="pop">
       <h3>${esc(name)}</h3>
-      <div class="cat-line">${isCard ? '收藏系列：' : ''}${esc(cat.name)}</div>
-      ${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
-      ${desc ? `<p class="desc">${esc(desc)}</p>` : ''}
-      ${shot ? `<img src="${esc(BASE + shot)}" alt="位置截图" loading="lazy">` : ''}
+      <div class="cat-line">${isCard ? '收藏系列：' : ''}${esc(cat.name)}${area ? ` · ${esc(area)}` : ''}</div>
+      ${cat.key === 'native_1010_murals' ? '<p class="hint">攻略提示：这组壁画可能错过，建议遇到时拍照。</p>' : ''}
+      ${cat.source === 'community' ? '<p class="desc">社区整理 · 近似位置（Open GTA 6 Map）</p>' : ''}
+      ${hint && !english.includes(hint) ? `<p class="hint">${esc(hint)}</p>` : ''}
+      ${desc && !english.includes(desc) ? `<p class="desc">${esc(desc)}</p>` : ''}
+      ${english.length ? `<details><summary>查看英文线索</summary>${english.map(v=>`<p lang="en">${esc(v)}</p>`).join('')}</details>` : ''}
+      ${sameCard.get(k)?.length > 1 ? '<p class="hint">此卡有两个候选位置，标记其中一处即可。</p>' : ''}
+      ${extra.d ? `<p>游戏内门锁密码：<strong>${esc(extra.d)}</strong></p>` : ''}
+      ${extra.c ? `<details><summary>挑战条件（${extra.c.length}）</summary><ul>${extra.c.map(i=>`<li>${esc(str(i))}</li>`).join('')}</ul></details>` : ''}
+      ${[shot,...(extra.s || []).map(str)].filter(Boolean).map(url=>`<img src="${esc(BASE+url)}" alt="位置截图" loading="lazy">`).join('')}
+      <div class="actions"><button data-act="prev" ${ids.length < 2 ? 'disabled' : ''}>上一处</button><button data-act="next" ${ids.length < 2 ? 'disabled' : ''}>下一处</button><button data-act="near" ${next === undefined ? 'disabled' : ''}>最近未收集</button></div>
+      <div class="actions"><button data-act="share">复制点位链接</button><button data-act="route" ${next === undefined ? 'disabled' : ''}>规划附近路线</button></div>
+      <details><summary>我的笔记${note ? '（已记录）' : ''}</summary><textarea maxlength="1000" aria-label="此点位的本机笔记">${esc(note)}</textarea></details>
       <div class="actions"><button type="button" class="${done ? 'done' : ''}" data-act="collect">${done ? '✓ 已收集（点击取消）' : (cat.collectible ? '标记为已收集' : '标记为已完成')}</button></div>
     </div>`;
     if (popup) popup.remove();
-    popup = new maplibregl.Popup({ offset: 16, maxWidth: '340px', focusAfterOpen: false })
+    popup = new maplibregl.Popup({ offset: 16, maxWidth: '340px', focusAfterOpen: true })
       .setLngLat(f.geometry.coordinates).setHTML(html).addTo(map);
     if (pan) map.easeTo({ center: f.geometry.coordinates, offset: popupOffset(), duration: 350 });
+    activeId = fid;
+    const own = popup; own.on('close', () => { if (popup === own) activeId = null; });
     const el = popup.getElement();
-    const img = el.querySelector('img');
-    if (img) img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('p'), { className: 'desc', textContent: '（截图未下载，联网后可查看）' })); });
+    const nav = step => focusFeature(ids[(ids.indexOf(fid)+ids.length+step)%ids.length]);
+    el.querySelector('[data-act=prev]').onclick = () => nav(-1);
+    el.querySelector('[data-act=next]').onclick = () => nav(1);
+    el.querySelector('[data-act=near]').onclick = () => next !== undefined && focusFeature(next);
+    el.querySelector('[data-act=route]').onclick = () => drawRoute(fid);
+    el.querySelector('[data-act=share]').onclick = async () => {
+      const url = new URL(location.href); url.hash = new URLSearchParams({loc:k}).toString();
+      try { await navigator.clipboard.writeText(url.href); toast('点位链接已复制'); } catch (_) { prompt('复制点位链接', url.href); }
+    };
+    el.querySelector('textarea').oninput = e => { (state.notes ||= {})[k] = e.target.value; saveState(); };
+    if (isCard && extra.s?.length) el.setAttribute('aria-label','收藏卡详情（多张参考图）');
+    el.querySelectorAll('.pop img').forEach(img => img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('p'), { className: 'desc', textContent: '（截图未下载，联网后可查看）' })); }));
     el.querySelector('[data-act=collect]').addEventListener('click', () => { toggleCollected(fid); openPopup(fid); });
   }
 
   function toggleCollected(fid) {
     const k = features[fid].properties.k;
-    if (state.collected[k]) delete state.collected[k]; else state.collected[k] = 1;
-    map.setFeatureState({ source: 'markers', id: fid }, { done: !!state.collected[k] });
+    const done = !state.collected[k];
+    const undo = $('undo-last');
+    undo.hidden = false;
+    undo.onclick = () => { if (!!state.collected[k] === done) toggleCollected(fid); undo.hidden=true; if(activeId===fid) openPopup(fid); };
+    for (const id of sameCard.get(k) || [k]) {
+      if (done) state.collected[id] = 1; else delete state.collected[id];
+      map.setFeatureState({ source:'markers', id:fidByKey.get(id) }, {done});
+    }
     saveState();
     if (state.hideCollected) applyFilter();
     renderCounts();
@@ -348,18 +469,27 @@
   }
 
   function renderCounts() {
+    districtStats();
     catRows.forEach(({ row, cb, count }, ci) => {
       const c = DATA.cats[ci];
       const on = !state.hidden[c.key];
       cb.checked = on; row.classList.toggle('off', !on);
-      const n = c.markers.length;
-      const done = c.markers.reduce((a, m) => a + (state.collected[m[6]] ? 1 : 0), 0);
-      count.textContent = done ? `${done}/${n}` : String(n);
+      const reps = c.group === 'collectible_cards' ? c.markers.filter(m => sameCard.get(m[6])[0] === m[6]) : c.markers;
+      const n = reps.length;
+      if(c.key === 'native_cocaine_flamingos') count.title = '攻略目标：125 处中收集 100 处';
+      const done = reps.reduce((a, m) => a + (state.collected[m[6]] ? 1 : 0), 0);
+      count.textContent = c.key === 'native_cocaine_flamingos' ? `${done}/${n} · 目标 100` : done ? `${done}/${n}` : String(n);
     });
     groupRows.forEach(({ g, cb, count }) => {
       const on = g.cats.filter((ci) => !state.hidden[DATA.cats[ci].key]).length;
       cb.checked = on === g.cats.length; cb.indeterminate = on > 0 && on < g.cats.length;
-      count.textContent = g.cats.reduce((a, ci) => a + DATA.cats[ci].markers.length, 0);
+      if (g.key === 'collectible_cards') {
+        const full = g.cats.filter(i => DATA.cats[i].markers.every(m => state.collected[m[6]])).length;
+        count.textContent = `完整卡组 ${full}/${g.cats.length} · 攻略目标 15 组`;
+      } else if(g.key === 'waink_locations') {
+        const all=g.cats.flatMap(i=>DATA.cats[i].markers);
+        count.textContent = `${all.filter(m=>state.collected[m[6]]).length}/${all.length} · 目标 100`;
+      } else count.textContent = g.cats.reduce((a, ci) => a + DATA.cats[ci].markers.length, 0);
     });
   }
 
@@ -373,7 +503,7 @@
   function buildSearchIndex() {
     searchIndex = features.map((f) => {
       const c = DATA.cats[f.properties.c], m = c.markers[f.properties.m];
-      const aliases = ` ${c.originalName || ''} ${str(m[7])}` + (c.group === 'collectible_cards' ? ' 收藏卡 收集卡牌' : '');
+      const aliases = ` ${DATA.districts[f.properties.r] || ''} ${c.originalName || ''} ${str(m[7])}` + (c.group === 'collectible_cards' ? ' 收藏卡 收集卡牌' : '');
       return (str(m[2]) + ' ' + c.name + ' ' + str(m[3]) + aliases).toLowerCase();
     });
   }
@@ -385,6 +515,7 @@
     const words = q.split(/\s+/);
     const hits = [];
     for (let i = 0; i < searchIndex.length && hits.length < 80; i++) {
+      if (!inDistrict(features[i])) continue;
       if (words.every((w) => searchIndex[i].includes(w))) hits.push(i);
     }
     box.innerHTML = '';
@@ -400,10 +531,12 @@
   }
   function focusFeature(fid) {
     const f = features[fid], c = DATA.cats[f.properties.c];
+    if (!inDistrict(f)) { $('district').value = ''; applyFilter(); districtStats(); }
     if (state.hidden[c.key]) { delete state.hidden[c.key]; saveState(); applyFilter(); renderCounts(); }
     closeMenu();
+    map.stop();
     map.flyTo({ center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 15), speed: 1.6, offset: popupOffset() });
-    map.once('moveend', () => openPopup(fid));
+    openPopup(fid);
   }
 
   // ---------- 手机菜单 ----------
@@ -432,39 +565,42 @@
       status.textContent = '离线包清单加载失败，请联网后重试。'; return;
     }
     const cache = await caches.open(BUNDLE_CACHE);
-    // 清理数据更新后不再使用的旧包
-    const wanted = new Set(pack.bundles.map((b) => BASE + b.file));
-    for (const req of await cache.keys()) if (!wanted.has(req.url)) await cache.delete(req);
-
-    const have = await cachedBundles(cache);
+    // 先保留旧包，直到用户确认完成完整下载；不要在浏览时删掉唯一的离线副本。
+    const allCached = await cachedBundles(cache);
+    const chosen = () => pack.bundles.filter(b => $('offline-tier').value !== 'base' || b.tier === 'base');
+    const bundles = chosen();
+    const have = allCached.filter(b => bundles.includes(b));
+    $('offline-tier').onchange = () => { try { localStorage.setItem('gta6map.offlineTier',$('offline-tier').value); } catch (_) {} return initOffline(); };
+    try { const {usage,quota} = await navigator.storage.estimate(); $('quota').textContent = `浏览器估算可用空间：${fmtMB(quota-usage)} MB`; } catch (_) {}
     const haveBytes = have.reduce((a, b) => a + b.bytes, 0);
-    const total = pack.bytes;
+    const total = bundles.reduce((v,b)=>v+b.bytes,0);
     if (IS_IOS && !IS_STANDALONE) {
       hint.textContent = 'iPhone 提示：请先点 Safari 的分享按钮 →「添加到主屏幕」，然后从桌面图标打开再下载。在 Safari 里下载的离线数据，主屏幕 App 用不了。';
     }
-    if (have.length === pack.bundles.length) {
-      status.textContent = `✓ 离线地图已全部下载（约 ${fmtMB(total)} MB），没网也能用。`;
+    if (have.length === bundles.length) {
+      status.textContent = `✓ 所选离线内容已全部下载（约 ${fmtMB(total)} MB），没网也能用。`;
       btn.textContent = '重新检查'; btn.disabled = false;
     } else {
       status.textContent = have.length
         ? `已下载 ${fmtMB(haveBytes)} / ${fmtMB(total)} MB，点“继续下载”补全。`
-        : `离线包约 ${fmtMB(total)} MB（地图底图 + 截图），下载后没网也能查看地图。建议连 Wi-Fi 下载。`;
+        : `离线包约 ${fmtMB(total)} MB，下载后可离线使用所选内容。建议连 Wi-Fi 下载。`;
       btn.textContent = have.length ? '继续下载' : `下载离线地图（约 ${fmtMB(total)} MB）`;
       btn.disabled = false;
     }
-    btn.onclick = () => downloadPack(cache);
+    btn.onclick = () => downloadPack(cache, bundles)
   }
 
-  async function downloadPack(cache) {
+  async function downloadPack(cache, bundles) {
     if (downloading) return;
     downloading = true;
     const btn = $('offline-btn'), status = $('offline-status'), bar = $('offline-bar');
     btn.disabled = true; bar.parentElement.hidden = false;
     if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch (e) { /* 忽略 */ } }
     const have = new Set((await cachedBundles(cache)).map((b) => b.file));
-    const todo = pack.bundles.filter((b) => !have.has(b.file));
-    const total = pack.bytes;
-    let done = pack.bundles.filter((b) => have.has(b.file)).reduce((a, b) => a + b.bytes, 0);
+    $('offline-tier').disabled = true;
+    const todo = bundles.filter((b) => !have.has(b.file));
+    const total = bundles.reduce((v,b)=>v+b.bytes,0);
+    let done = bundles.filter((b) => have.has(b.file)).reduce((a, b) => a + b.bytes, 0);
     let failed = 0, idx = 0, fatal = null;
     const update = () => {
       bar.style.width = (done / total * 100).toFixed(1) + '%';
@@ -492,29 +628,40 @@
       }
     }
     await Promise.all(Array.from({ length: 3 }, worker));
-    downloading = false;
-    if (fatal) toast('下载中断：手机存储空间不足', 5000);
+    if (!fatal && !failed && bundles.length === pack.bundles.length) {
+      const wanted = new Set(pack.bundles.map(b=>BASE+b.file));
+      for (const req of await cache.keys()) if (req.url.startsWith(BASE+'pack/') && !wanted.has(req.url)) await cache.delete(req);
+    }
+    downloading = false; $('offline-tier').disabled = false;
     await initOffline();
+    if (fatal) toast('下载中断：手机存储空间不足', 5000);
     if (failed) $('offline-status').textContent += `（${failed} 个包下载失败，请点“继续下载”重试）`;
     else if (!fatal) toast('离线地图下载完成 🎉');
   }
 
   // ---------- 备份 ----------
   function exportProgress() {
-    const blob = new Blob([JSON.stringify({ app: 'gta6map', v: 1, collected: state.collected, hidden: state.hidden }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ app: 'gta6map', v: 2, pins: state.pins || [], notes: state.notes || {}, collected: state.collected, hidden: state.hidden }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'gta6-map-进度.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
   async function importProgress(file) {
+    if (file.size > 10 * 1024 * 1024) return toast('进度文件超过 10 MB');
     try {
       const j = JSON.parse(await file.text());
-      if (j.app !== 'gta6map' || typeof j.collected !== 'object') throw new Error('不是本地图导出的进度文件');
-      state.collected = j.collected; if (j.hidden) state.hidden = j.hidden;
+      const record = x => x && typeof x === 'object' && !Array.isArray(x);
+      if (j.app !== 'gta6map' || !record(j.collected) || !Object.values(j.collected).every(v => [1,true,0,false].includes(v))) throw new Error('不是有效的地图进度文件');
+      if (j.pins !== undefined && !validPins(j.pins)) throw new Error('私人标记格式不正确');
+      if (!confirm('导入将替换本机收集进度。是否继续？')) return;
+      state.collected = migrate(j.collected); if (record(j.hidden)) state.hidden = j.hidden;
+      if (j.pins) { state.pins = j.pins; renderPins(); }
+      if (record(j.notes)) state.notes = Object.fromEntries(Object.entries(j.notes).filter(([,v])=>typeof v==='string' && v.length<=1000));
       saveState();
       features.forEach((f) => map.setFeatureState({ source: 'markers', id: f.id }, { done: !!state.collected[f.properties.k] }));
       applyFilter(); renderCounts();
+      $('undo-last').hidden = true;
       toast(`已导入 ${Object.keys(j.collected).length} 条收集记录`);
     } catch (e) { toast('导入失败：' + e.message, 4000); }
   }
@@ -537,7 +684,7 @@
     $('import-file').onchange = (e) => { if (e.target.files[0]) importProgress(e.target.files[0]); e.target.value = ''; };
     $('reset-btn').onclick = () => {
       if (!confirm('确定清空所有收集进度吗？此操作无法撤销。')) return;
-      state.collected = {}; saveState();
+      state.collected = {}; $('undo-last').hidden = true; saveState();
       features.forEach((f) => map.setFeatureState({ source: 'markers', id: f.id }, { done: false }));
       applyFilter(); renderCounts(); toast('已清空收集进度');
     };
@@ -549,11 +696,24 @@
       return;
     }
     $('data-version').textContent = `共 ${DATA.cats.length} 个分类、${features.length} 个标记。数据更新于 ${DATA.updated || '—'}。`;
+    DATA.districts.forEach((name,i)=>$('district').add(new Option(name,String(i))));
+    $('district').add(new Option('未匹配地区','-1'));
+    $('district').onchange=()=>{ applyFilter(); districtStats(); runSearch($('search').value); };
     await prepareIcons();
     renderMenu();
     await initMap();
     await addMarkers();
-    addLabels();
+    addLabels(); renderPins();
+    $('in-view').ontoggle = renderInView; map.on('moveend', renderInView);
+    $('add-pin').onclick = () => { if(state.pins.length>=200) return toast('私人标记已达 200 个'); const name=prompt('给地图中心的位置取个名字（仅本机保存）')?.trim().slice(0,80); if(!name) return; const center=map.getCenter(); state.pins.push({name,lng:center.lng,lat:center.lat}); renderPins(); saveState(); toast('已添加私人标记'); };
+    goToLink(); window.addEventListener('hashchange', goToLink);
+    $('clear-trip').onclick = () => { if(map.getLayer('trip')) map.removeLayer('trip'); if(map.getSource('trip')) map.removeSource('trip'); $('clear-trip').hidden = true; };
+    document.addEventListener('keydown', e => {
+      if(e.ctrlKey || e.altKey || e.metaKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if(e.key === '/') { e.preventDefault(); if(innerWidth<=760) openMenu(); $('search').focus(); }
+      else if(activeId !== null && ['ArrowLeft','ArrowRight'].includes(e.key) && popup?.getElement().contains(e.target)) { e.preventDefault(); popup.getElement().querySelector(e.key==='ArrowLeft'?'[data-act=prev]':'[data-act=next]').click(); }
+    });
+    try { if(localStorage.getItem('gta6map.offlineTier')==='base') $('offline-tier').value='base'; } catch (_) {}
     initOffline();
   }
 

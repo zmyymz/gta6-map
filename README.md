@@ -1,54 +1,43 @@
 # GTA6 离线地图 · 简体中文版
 
-《侠盗猎车手 VI》雷奥奈达州的互动地图。按中文地名、载具或卡名搜索，点开标记看位置提示与截图，拿到物品后记录进度；下载离线包后，没有网络也能继续用。不需要账号。
+雷奥奈达州的中文互动地图。可按中英文地名、载具名或卡名搜索，标记已收集、记录笔记，或把点位链接发给朋友。无需账号，个人记录保存在本机。
 
-基于 [aillyzeux-ui/gta6-map](https://github.com/aillyzeux-ui/gta6-map)，增加了亮色／深色切换，并补全地图地名、点位和收藏卡的简体中文名称。
+- **16,582 个点位、576 个分类**：其中 16,418 个来自 GTAVIMap，164 个来自 Open GTA 6 Map。社区整理点位在详情里单独标明，位置可能为近似值。
+- **收藏卡优先**：18 个卡组、480 张不同的卡。有两张卡各有两个候选位置，因此地图上有 482 个卡片标记；同一张卡只计算一次进度。支持组内前后切换、最近未收集和附近路线。路线连接同类点位，最多 10 个目的地，**不是道路导航**。
+- **地区与路线**：可按 10 个有社区边界的地区筛选，查看视野内点位和该地区的标记进度；未匹配点位单列，不凭最近地名猜归属。
+- 默认亮色，支持深色。可按 `/` 搜索，在点位弹窗内用左右方向键切换。原日间底图保持不变。
 
-- 15,085 个点位、506 个分类、96 个地区标签
-- 18 个卡组、480 张收藏卡，标出卡名、卡面颜色与获取位置；多数附有位置截图
-- 界面、分类和收集提示为简体中文；英文原名保留，可用来搜索
-- 亮色／深色界面切换，选择会记住
-- 收集进度保存在本机，可导出、导入
+## 离线与备份
 
-## 使用须知
+iPhone 建议用 Safari 添加到主屏幕，再从主屏幕图标下载离线内容。**轻量版约 2.5 MiB**，含 8–12 级概览底图，不含截图；**完整版约 314 MiB**，含全部底图和截图。中断可续传，从轻量版升级不会重复下载已有分包。
 
-iPhone 要先在 Safari 里「添加到主屏幕」，再从主屏幕图标进入下载离线包——Safari 标签页和主屏幕应用的存储互相独立，在其中一边下载的数据另一边用不到。离线包含底图与截图，约 127 MB，需要站点启用 HTTPS。
+进度、私人标记与笔记不跨设备同步。换手机、换网址或清理存储前，请在「进度备份」中导出 JSON。旧版备份也可导入；能可靠对应的旧 ID 自动迁移，无法判定的记录保留，不会随意配到另一个点位。
 
-收集进度不会同步到其他设备。换手机、换网址或清理网站数据前，先用「进度备份 → 导出进度」保存 JSON，再在新设备上导入；导入会覆盖当前记录，不合并。
+## 运行与部署
 
-## 自行部署
+需要 Python 3.10 或以上版本，无需 npm、API 密钥或数据库。
 
-`docs/` 是可发布的静态网站，不需要构建工具或后端。
-
-```bash
+```sh
 git clone https://github.com/zmyymz/gta6-map.git
 cd gta6-map
-python3 -m http.server 5180 --directory docs
+python3 tools/build.py
+python3 tools/validate.py
+python3 -m http.server 5180 --bind 127.0.0.1 --directory docs
 ```
 
-发布到 GitHub Pages：Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`、目录 `/docs`。放到其他静态服务器时完整发布 `docs/` 并启用 HTTPS，离线功能依赖 Service Worker。
+构建从仓库内固定快照读取数据，**不联网，不依赖外部翻译目录**；`docs/pack/` 在构建时生成，不随新版本提交。向静态服务器上传**构建后完整的 `docs/`**，并启用 HTTPS。GitHub Pages 请将 Source 选为 **GitHub Actions**，再手动运行 **Publish offline map to Pages**，不要直接部署未经构建的分支目录。
 
-## 更新数据与中文词表
+## 维护
 
-| 文件 | 用途 |
-| --- | --- |
-| [`tools/card-names.zh.json`](tools/card-names.zh.json) | 收藏卡组名与单卡标题，按标记 ID 对照 |
-| [`tools/map-terms.zh.json`](tools/map-terms.zh.json) | 载具、地名、商店、活动与位置提示的简中词表 |
-| [`tools/compile.py`](tools/compile.py) | 原始数据 + 词表 → `docs/data/map.json` |
-| [`tools/build.py`](tools/build.py) | 重新编译、生成离线分包、更新 Service Worker 缓存版本 |
+每周的 **Upstream data report** 只生成变更报告，不自动覆盖数据。需要更新时：
 
-只部署时不需要重建。要更新数据，先用 `tools/fetch.py` 准备 `raw/`，并备齐上游的基础中文词表（同级目录 `../gtavimap-zh/` 下的 `zh-ui.json`、`zh-categories.json`、`zh-markers.json`），再运行 `python3 tools/build.py`；缺这部分词表时，重编译的内容可能回退成英文。
+```sh
+python3 tools/fetch.py data    # 刷新 GTAVIMap 数据，补全图片
+python3 tools/openmap.py       # 更新选定的社区点位
+python3 tools/snapshot.py      # 固定本次经过检查的原始 JSON
+python3 tools/build.py && python3 tools/validate.py
+```
 
-## 已知限制
+翻译词表在 `tools/*.zh.json`。上游改 ID 时，发布前核对 `docs/data/key-migration.json`；不要按行号迁移。更新不会重绘底图。验收通过后，发布生成的整个 `docs/`。
 
-- 点位位置来自社区整理与攻略描述，部分只精确到建筑或街区，并非官方坐标。
-- 底图与游戏画面版权归 Rockstar Games；本项目不提供游戏本身，也不与其关联。
-- 简中用词参考 [GTA6MAP.IO 中文版](https://gta6map.io/zh-CN)，未找到对应项时采用本地译名；品牌、车型代号和需要辨认的招牌可能保留英文。
-
-## 来源
-
-- 原始项目：[GTA6 中文离线地图](https://github.com/aillyzeux-ui/gta6-map)
-- 点位数据与截图：[Jean Ropke 的 GTAVIMap](https://jeanropke.github.io/GTAVIMap/)
-- 地图引擎：[MapLibre GL JS](https://maplibre.org/)
-
-非官方玩家工具，与 Rockstar Games、Take-Two Interactive 无关联。游戏商标、地图画面及第三方素材归各自权利人所有。
+基于 [aillyzeux-ui/gta6-map](https://github.com/aillyzeux-ui/gta6-map)。源数据、游戏素材归属与许可范围详见 [NOTICE.md](NOTICE.md)。

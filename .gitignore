@@ -4,3 +4,5 @@ raw/
 __pycache__/
 .DS_Store
 Thumbs.db
+# 发布时由 tools/build.py 从校验过的资源生成，不重复提交二进制分包。
+/docs/pack/

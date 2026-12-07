@@ -148,6 +148,13 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .maplibregl-ctrl-attrib { background: rgba(26,19,32,.75) !important; color: var(--muted); }
 .maplibregl-ctrl-attrib a { color: var(--muted); }
 
+/* 本地工具：按钮可用键盘聚焦，长笔记和地名不挤出窄屏。 */
+.pop textarea { width:100%; min-height:4em; resize:vertical; color:var(--text); background:var(--row); border:1px solid var(--line); border-radius:6px; }
+.pop details { margin:.45em 0; }
+#personal-pins button, #in-view-list button, #clear-trip, #undo-last { cursor:pointer; background:var(--row); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:.4em .6em; margin:2px; }
+#in-view-list button { display:block; text-align:left; }
+#in-view-list { max-height:210px; overflow:auto; }
+#panel details.switch-row { display:block; }
 /* ---------- 手机 ---------- */
 @media (max-width: 760px) {
   :root { --panel-w: min(88vw, 380px); }

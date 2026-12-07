@@ -1,0 +1,16 @@
+name: Validate offline map
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/build.py && python3 tools/validate.py
+      - run: node --check docs/app.js && node --check docs/sw.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/smoke.mjs
+      - run: git diff --exit-code -- docs/sw.js docs/data

@@ -17,7 +17,7 @@
   </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="GTA6 地图">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="app-icons/icon-192.png">
@@ -44,6 +44,13 @@
     <div class="search-wrap">
       <input id="search" type="search" placeholder="搜索标记或分类" autocomplete="off" enterkeyhint="search">
     </div>
+    <button type="button" id="add-pin" class="wide">在地图中心添加私人标记</button>
+    <details class="switch-row"><summary>我的标记</summary><div id="personal-pins"></div></details>
+    <label class="switch-row">地区<select id="district"><option value="">全部地区</option></select></label>
+    <div id="district-stats" class="small muted" aria-live="polite"></div>
+    <details id="in-view" class="switch-row"><summary>当前视野内的点位</summary><div id="in-view-list"></div></details>
+    <button id="clear-trip" type="button" hidden>清除附近路线</button>
+    <button id="undo-last" type="button" hidden>撤销上次收集操作</button>
     <div id="results" hidden></div>
 
     <div id="browse">
@@ -67,6 +74,8 @@
 
         <h2>离线使用</h2>
         <div id="offline">
+          <label class="switch-row">离线内容<select id="offline-tier"><option value="full">完整地图与截图</option><option value="base">轻量概览（至 12 级，无截图）</option></select></label>
+          <p class="muted small" id="quota"></p>
           <p id="offline-status">正在检查…</p>
           <div class="progress" hidden><div id="offline-bar"></div></div>
           <p id="offline-hint" class="muted"></p>
@@ -88,6 +97,7 @@
           标记数据、截图与原始界面来自
           <a href="https://jeanropke.github.io/GTAVIMap/" target="_blank" rel="noopener">GTAVIMap</a>（Jean Ropke），经作者同意使用。
           地图画面 © Rockstar Games。本站与 Rockstar Games、Take-Two Interactive 无关。
+          社区补充点位：<a href="https://github.com/fbritoferreira/gta6">Open GTA 6 Map</a>（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，筛选、坐标转换和本地化）。
           地图引擎：MapLibre GL JS（BSD-3-Clause）。
         </p>
         <p class="muted small" id="data-version"></p>

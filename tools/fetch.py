@@ -23,9 +23,9 @@ UA = {"User-Agent": "Mozilla/5.0 (offline-map-builder)"}
 MIN_Z, MAX_Z = 8, 15
 
 
-def get(url, dest, retries=3):
+def get(url, dest, retries=3, refresh=False):
     """下载到 dest。返回 'ok' / 'skip' / 'missing'。"""
-    if dest.exists() and dest.stat().st_size > 0:
+    if not refresh and dest.exists() and dest.stat().st_size > 0:
         return "skip"
     for attempt in range(retries):
         try:
@@ -46,16 +46,16 @@ def get(url, dest, retries=3):
 
 
 def fetch_data():
-    get(f"{SITE}/data/datasets.json", RAW / "datasets.json")
+    def refresh(path, dest):
+        if get(f'{SITE}/{path}', dest, refresh=True) != 'ok':
+            raise SystemExit(f'更新失败：{path}，未生成新快照')
+    refresh('data/datasets.json', RAW / 'datasets.json')
     datasets = json.loads((RAW / "datasets.json").read_text(encoding="utf-8"))["datasets"]
     for d in datasets:
-        print(d["path"], get(f"{SITE}/{d['path']}", RAW / d["path"]))
+        refresh(d['path'], RAW / d['path'])
     for f in ["locales/en.json", "data/marker-icons.json", "data/gtavi/regions.json"]:
         # 语言包和图标清单经常更新，每次都重新下载
-        p = RAW / f
-        if p.exists():
-            p.unlink()
-        print(f, get(f"{SITE}/{f}", p))
+        refresh(f, RAW / f)
 
     icons, shots = set(json.loads((RAW / "data/marker-icons.json").read_text(encoding="utf-8"))), set()
     for d in datasets:
@@ -64,8 +64,10 @@ def fetch_data():
             for m in cat["markers"]:
                 if isinstance(m.get("icon"), str):
                     icons.add(m["icon"])
-                if m.get("screenshot"):
-                    shots.add(m["screenshot"])
+                # 上游已把 screenshot 从字符串扩展为数组（同一地点多张图）
+                for shot in ([m["screenshot"]] if isinstance(m.get("screenshot"), str)
+                             else m.get("screenshot") or []):
+                    shots.add(shot)
     jobs = [(f"{SITE}/images/icons/{i}.png", OUT / "icons" / f"{i}.png") for i in sorted(icons)]
     jobs += [(f"{CDN}/{s}", OUT / s) for s in sorted(shots)]
     with ThreadPoolExecutor(6) as ex:

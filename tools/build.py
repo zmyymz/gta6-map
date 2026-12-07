@@ -41,7 +41,11 @@ def write_bundles(files):
     out_dir = SITE / "pack"
     out_dir.mkdir(exist_ok=True)
     bundles, cur, size = [], [], 0
+    tier = lambda p: 'media' if rel(p).startswith('media/') else ('base' if int(rel(p).split('/')[2]) <= 12 else 'detail')
     for p in files:
+        if cur and tier(p) != tier(cur[0]):
+            bundles.append(cur)
+            cur, size = [], 0
         cur.append(p)
         size += p.stat().st_size
         if size >= BUNDLE_SIZE:
@@ -62,7 +66,7 @@ def write_bundles(files):
         target = SITE / name
         if not target.exists():
             target.write_bytes(data)
-        meta.append({"file": name, "bytes": len(data), "entries": entries})
+        meta.append({"file": name, "bytes": len(data), "tier": tier(group[0]), "entries": entries})
     for old in out_dir.glob("*.bin"):  # 删除不再使用的旧包
         if rel(old) not in keep:
             old.unlink()
@@ -83,7 +87,7 @@ def main():
     print(f"离线包：{len(pack)} 个文件，{pack_bytes / 1048576:.0f} MB，合并为 {len(bundles)} 个包")
 
     shell = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-             "data/map.json", "data/offline-pack.json", "data/blip-config.json"]
+             "data/key-migration.json", "data/map.json", "data/offline-pack.json", "data/blip-config.json"]
     for d in ("vendor", "icons", "app-icons"):
         shell += sorted(rel(p) for p in (SITE / d).glob("*") if p.is_file() and p.suffix in (".js", ".css", ".png"))
     missing = [s for s in shell if s != "./" and not (SITE / s).exists()]
