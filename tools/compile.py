@@ -35,6 +35,21 @@ SECTIONS = [
     ("彩蛋", ["easter_eggs"]),
     ("特殊载具", None),
 ]
+# 同类型相邻；上游新增的汽车仍排在其他载具之前，未识别的载具排在「其他」前。
+VEHICLE_ORDER = """
+    cars_sedan cars_compact cars_luxury cars_electric cars_suv cars_pickup cars_off_road
+    cars_coupe cars_convertible cars_muscle cars_classic cars_sport_classic cars_sport cars_super cars_hyper cars_custom
+    motorbikes quadbikes bicycles vans bus trucks trailers utility industrial law
+    boats planes helicopters drones unique
+""".split()
+VEHICLE_RANK = {key: i for i, key in enumerate(VEHICLE_ORDER)}
+
+
+def vehicle_sort_key(group):
+    key = group.removeprefix('native_vehicle_')
+    return (not key.startswith('cars_'), key == 'other', VEHICLE_RANK.get(key, len(VEHICLE_ORDER)))
+
+
 # 需要置顶的分类（按分组 key），其余保持原顺序
 PINNED_FIRST_CATS = {"collectible_cards": ["native_cards_nine1nine"]}
 GROUP_NAME_OVERRIDE = {
@@ -328,7 +343,7 @@ def main():
     sections, used = [], set()
     for title, gs in SECTIONS:
         if gs is None:
-            gs = [g for g in groups if g.startswith("native_vehicle_")]
+            gs = sorted((g for g in groups if g.startswith("native_vehicle_")), key=vehicle_sort_key)
         items = []
         for g in gs:
             if g not in groups:
