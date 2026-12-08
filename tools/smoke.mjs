@@ -31,6 +31,10 @@ try {
   await ev(`document.querySelector('[data-act=next]').click()`);await wait('!!document.querySelector(".pop h3")');
   await ev(`document.querySelector('[data-act=near]').click()`);await ev(`document.querySelector('[data-act=route]').click()`);assert.equal(await ev(`document.querySelector('#clear-trip').hidden`),false);
   await ev(`document.querySelector('#clear-trip').click();document.querySelector('[data-act=collect]').click();document.querySelector('#undo-last').click()`);
+  const vehicleGroups = data.sections.find(s=>s.title==='特殊载具').groups;
+  const merged = ['native_vehicle_cars_super','native_vehicle_cars_hyper'].flatMap(key=>vehicleGroups.find(g=>g.key===key).cats);
+  const menu = await ev(`(()=>{const groups=[...document.querySelectorAll('.group')], find=name=>groups.find(g=>g.querySelector('.group-head .name').textContent===name);const g=find('汽车 - 超级跑车'), cb=g.querySelector('input');cb.click();const allOn=[...g.querySelectorAll('.cat input')].every(e=>e.checked);cb.click();return {hyper:!!find('汽车 - 超跑'),sport:!!find('汽车 - 跑车'),names:[...g.querySelectorAll('.cat .name')].map(n=>n.textContent),allOn,allOff:[...g.querySelectorAll('.cat input')].every(e=>!e.checked)}})()`);
+  assert.deepEqual(menu,{hyper:false,sport:true,names:merged.map(i=>data.cats[i].name),allOn:true,allOff:true});
   assert.equal(await ev(`document.querySelector('#sections .cat .name').textContent`),'九幺九卡');
   await wait(`!!document.querySelector('#offline-tier').onchange`);
   await ev(`document.querySelector('#offline-tier').value='base';document.querySelector('#offline-tier').onchange()`);

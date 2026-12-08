@@ -411,6 +411,15 @@
   const catRows = new Map();   // catIdx -> {row, checkbox, count}
   const groupRows = [];         // {g, checkbox, count}
 
+  // 菜单合并 super 与 hyper；DATA 与车型筛选键仍沿用上游分类。
+  function menuGroups(groups) {
+    const superKey = 'native_vehicle_cars_super', hyperKey = 'native_vehicle_cars_hyper';
+    const hyper = groups.find(g => g.key === hyperKey);
+    if (!hyper || !groups.some(g => g.key === superKey)) return groups;
+    return groups.filter(g => g !== hyper).map(g => g.key === superKey
+      ? { ...g, cats: [...g.cats, ...hyper.cats] } : g);
+  }
+
   function renderMenu() {
     const root = $('sections'); root.innerHTML = '';
     DATA.sections.forEach((sec) => {
@@ -424,7 +433,7 @@
         state.collapsed[sec.title] = secEl.classList.contains('collapsed') ? 1 : 0; saveState();
       });
       const groupsEl = document.createElement('div'); groupsEl.className = 'groups';
-      sec.groups.forEach((g) => groupsEl.appendChild(renderGroup(g)));
+      menuGroups(sec.groups).forEach((g) => groupsEl.appendChild(renderGroup(g)));
       secEl.append(title, groupsEl); root.appendChild(secEl);
     });
     renderCounts();
