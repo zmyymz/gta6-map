@@ -41,3 +41,5 @@ python3 tools/build.py && python3 tools/validate.py
 翻译词表在 `tools/*.zh.json`。上游改 ID 时，发布前核对 `docs/data/key-migration.json`；不要按行号迁移。更新不会重绘底图。验收通过后，发布生成的整个 `docs/`。
 
 基于 [aillyzeux-ui/gta6-map](https://github.com/aillyzeux-ui/gta6-map)。源数据、游戏素材归属与许可范围详见 [NOTICE.md](NOTICE.md)。
+
+分类图标由 `tools/icon_atlas.py` 预合成为一张无损 WebP，地图、搜索和菜单共用。常规构建无需额外依赖；修改分类图标、配色或加入新图标后，先更新 `docs/data/map.json`（`python3 tools/compile.py`），在装有 Pillow 的环境运行 `python3 tools/icon_atlas.py`，再按上面的步骤构建、校验并保留生成的图集和索引。

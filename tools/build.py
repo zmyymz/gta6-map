@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import compile as compile_data
+import icon_atlas
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "docs"
@@ -75,6 +76,7 @@ def write_bundles(files):
 
 def main():
     compile_data.main()
+    icon_atlas.validate()
 
     pack = sorted((p for d in ("media", "tiles") for p in (SITE / d).rglob("*")
                    if p.is_file() and not p.name.endswith(".part")), key=pack_order)
@@ -87,8 +89,8 @@ def main():
     print(f"离线包：{len(pack)} 个文件，{pack_bytes / 1048576:.0f} MB，合并为 {len(bundles)} 个包")
 
     shell = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-             "data/key-migration.json", "data/map.json", "data/offline-pack.json", "data/blip-config.json"]
-    for d in ("vendor", "icons", "app-icons"):
+             "data/key-migration.json", "data/map.json", "data/offline-pack.json", "data/icon-atlas.webp", "data/icon-atlas.json"]
+    for d in ("vendor", "app-icons"):
         shell += sorted(rel(p) for p in (SITE / d).glob("*") if p.is_file() and p.suffix in (".js", ".css", ".png"))
     missing = [s for s in shell if s != "./" and not (SITE / s).exists()]
     if missing:

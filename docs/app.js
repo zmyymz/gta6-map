@@ -62,13 +62,10 @@
   }
 
   async function loadData() {
-    const res = await fetch('data/map.json');
-    if (!res.ok) throw new Error('地图数据加载失败');
-    DATA = await res.json();
+    [DATA, migration] = await Promise.all([
+      readJSON('data/map.json'), readJSON('data/key-migration.json'),
+    ]);
     S = DATA.strings;
-    const mr = await fetch('data/key-migration.json');
-    if (!mr.ok) throw new Error('旧版进度对照表未加载');
-    migration = await mr.json();
     DATA.cats.forEach((c, ci) => {
       idsByCategory[ci] = [];
       const editions = new Map();
@@ -145,71 +142,32 @@
     return new Promise((resolve) => map.on('load', resolve));
   }
 
-  // ---------- 图标合成（与原站一致：按分类上色的底座 + 前景图案） ----------
-  const iconData = new Map(); // name -> { url, image }
-  const iconUrl = (name) => (iconData.get(name) || {}).url || ('icons/' + name + '.png');
-  const loadImg = (src) => new Promise((resolve, reject) => {
-    const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error(src)); i.src = src;
-  });
-  // 按亮度把图片染成指定颜色（保留透明度）
-  function tint(img, hex) {
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(img, 0, 0);
-    const d = x.getImageData(0, 0, c.width, c.height), px = d.data;
-    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    for (let i = 0; i < px.length; i += 4) {
-      const t = (px[i] + px[i + 1] + px[i + 2]) / 765;
-      px[i] = Math.round(rgb[0] * t); px[i + 1] = Math.round(rgb[1] * t); px[i + 2] = Math.round(rgb[2] * t);
-    }
-    x.putImageData(d, 0, 0);
-    return c;
-  }
-  async function composeIcon(name, cfg) {
-    const def = cfg && cfg.icons[name];
-    const color = (k) => (k ? (cfg.colors[k] || k) : null);
-    const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
-    let canvas;
-    if (!def) {
-      const img = await loadImg('icons/' + name + '.png');
-      canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
-      canvas.getContext('2d').drawImage(img, 0, 0);
-    } else {
-      const [fg, bg] = await Promise.all([
-        loadImg('icons/' + def.sprite + '.png'),
-        def.background ? loadImg('icons/' + def.background + '.png') : null,
-      ]);
-      canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 96;
-      const ctx = canvas.getContext('2d');
-      const scale = def.scale || (bg ? cfg.backgroundScale : 1);
-      const draw = (img, hex) => {
-        const src = isHex(hex) ? tint(img, hex) : img;
-        const w = 96 * scale;
-        ctx.drawImage(src, (96 - w) / 2, (96 - w) / 2, w, w);
-      };
-      if (bg) draw(bg, color(def.backgroundColor));
-      draw(fg, color(def.foregroundColor || (bg ? cfg.foregroundColor : null)));
-    }
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    iconData.set(name, {
-      url: def ? canvas.toDataURL() : null,
-      image: ctx.getImageData(0, 0, canvas.width, canvas.height),
-    });
+  // 预合成图集：菜单、搜索和地图标记共享相同的像素。
+  const atlasURL = 'data/icon-atlas.webp';
+  let atlas, regions;
+  async function readJSON(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+    return response.json();
   }
   async function prepareIcons() {
-    let cfg = null;
-    try { cfg = await (await fetch('data/blip-config.json')).json(); } catch (e) { console.warn('图标配置加载失败'); }
-    const names = [...new Set(DATA.cats.map((c) => c.icon))];
-    await Promise.all(names.map((n) => composeIcon(n, cfg)
-      .catch(() => composeIcon(n, null))            // 合成失败就用原始白色图标
-      .catch(() => console.warn('图标加载失败', n))));
+    atlas = new Image(); atlas.src = atlasURL;
+    const [meta] = await Promise.all([readJSON('data/icon-atlas.json'), atlas.decode()]);
+    regions = meta.regions;
   }
-
+  function iconElement(name, size) {
+    const el = document.createElement('span');
+    el.setAttribute('aria-hidden', 'true');
+    const [x,y,w,h] = regions[name];
+    el.style.cssText = `width:${size}px;height:${size}px;flex:none;background-image:url(${atlasURL});background-repeat:no-repeat;background-size:${atlas.width*size/w}px ${atlas.height*size/h}px;background-position:${-x*size/w}px ${-y*size/h}px`;
+    return el;
+  }
   async function addMarkers() {
-    iconData.forEach((v, name) => { if (!map.hasImage(name)) map.addImage(name, v.image); });
+    const canvas = document.createElement('canvas');
+    canvas.width = atlas.width; canvas.height = atlas.height;
+    const ctx = canvas.getContext('2d', {willReadFrequently:true});
+    ctx.drawImage(atlas,0,0);
+    for (const [name, rect] of Object.entries(regions)) map.addImage(name,ctx.getImageData(...rect));
     map.addSource('markers', { type: 'geojson', data: { type: 'FeatureCollection', features } });
     map.addLayer({
       id: 'markers', type: 'symbol', source: 'markers',
@@ -461,7 +419,7 @@
       const c = DATA.cats[ci];
       const row = document.createElement('label'); row.className = 'cat';
       const ccb = document.createElement('input'); ccb.type = 'checkbox';
-      const img = document.createElement('img'); img.src = iconUrl(c.icon); img.alt = '';
+      const img = iconElement(c.icon, 26);
       const nm = document.createElement('span'); nm.className = 'name'; nm.textContent = c.name;
       const cnt = document.createElement('span'); cnt.className = 'count';
       row.append(ccb, img, nm, cnt);
@@ -518,6 +476,7 @@
   }
   function runSearch(q) {
     const box = $('results');
+    if (!regions || !DATA) return;
     q = q.trim().toLowerCase();
     if (!q) { box.hidden = true; $('browse').hidden = false; return; }
     if (!searchIndex) buildSearchIndex();
@@ -532,7 +491,8 @@
     hits.forEach((fid) => {
       const f = features[fid], c = DATA.cats[f.properties.c], m = c.markers[f.properties.m];
       const b = document.createElement('button'); b.type = 'button'; b.className = 'result';
-      b.innerHTML = `<img src="${esc(iconUrl(c.icon))}" alt=""><span><span class="t">${esc(str(m[2]))}${state.collected[m[6]] ? ' ✓' : ''}</span><span class="s">${esc(c.name)}</span></span>`;
+      b.innerHTML = `<span><span class="t">${esc(str(m[2]))}${state.collected[m[6]] ? ' ✓' : ''}</span><span class="s">${esc(c.name)}</span></span>`;
+      b.prepend(iconElement(c.icon, 24));
       b.addEventListener('click', () => focusFeature(fid));
       box.appendChild(b);
     });
@@ -699,7 +659,7 @@
     };
 
     try {
-      await loadData();
+      await Promise.all([initMap().then(prepareIcons), loadData()]);
     } catch (e) {
       document.body.insertAdjacentHTML('beforeend', `<div style="position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;background:#211829;z-index:99">无法加载地图数据。<br>第一次使用请先联网打开一次。<br><small>${esc(e.message)}</small></div>`);
       return;
@@ -708,11 +668,10 @@
     DATA.districts.forEach((name,i)=>$('district').add(new Option(name,String(i))));
     $('district').add(new Option('未匹配地区','-1'));
     $('district').onchange=()=>{ applyFilter(); districtStats(); runSearch($('search').value); };
-    await prepareIcons();
     renderMenu();
-    await initMap();
     await addMarkers();
     addLabels(); renderPins();
+    if ($('search').value) runSearch($('search').value);
     $('in-view').ontoggle = renderInView; map.on('moveend', renderInView);
     $('add-pin').onclick = () => { if(state.pins.length>=200) return toast('私人标记已达 200 个'); const name=prompt('给地图中心的位置取个名字（仅本机保存）')?.trim().slice(0,80); if(!name) return; const center=map.getCenter(); state.pins.push({name,lng:center.lng,lat:center.lat}); renderPins(); saveState(); toast('已添加私人标记'); };
     goToLink(); window.addEventListener('hashchange', goToLink);
